@@ -390,6 +390,126 @@ class TestRedisClient < Minitest::Test
   end
 end
 
+class TestRedisClientConnection < Minitest::Test
+  def setup
+    @given = Redis.new(db: 2)
+    @other = Redis.new(db: 3)
+    [@given, @other].each { |r| r.del(TEST_KEY) }
+    @previous_global = $redis
+    $redis = @other
+  end
+
+  def teardown
+    [@given, @other].each { |r| r.del(TEST_KEY) }
+    $redis = @previous_global
+  end
+
+  def test_locks_through_the_client_it_is_given
+    client = Suo::Client::Redis.new(TEST_KEY, client: @given)
+
+    token = client.lock
+
+    assert token
+    assert_equal 1, client.locks.size
+    assert_equal 1, @given.exists(TEST_KEY)
+    assert_equal 0, @other.exists(TEST_KEY)
+
+    client.unlock(token)
+    assert_equal 0, client.locks.size
+  end
+
+  def test_locks_through_a_pooled_client
+    pool = Class.new do
+      def initialize(conn)
+        @conn = conn
+      end
+
+      def with
+        yield @conn
+      end
+    end.new(@given)
+    client = Suo::Client::Redis.new(TEST_KEY, client: pool)
+
+    assert client.lock
+    assert_equal 1, @given.exists(TEST_KEY)
+    assert_equal 0, @other.exists(TEST_KEY)
+  end
+
+  def test_clear_deletes_from_the_client_it_is_given
+    @other.set(TEST_KEY, "untouched")
+    client = Suo::Client::Redis.new(TEST_KEY, client: @given)
+    client.lock
+
+    client.clear
+
+    assert_equal 0, @given.exists(TEST_KEY)
+    assert_equal "untouched", @other.get(TEST_KEY)
+  end
+end
+
+class TestRedisClientPooledWatch < Minitest::Test
+  # Hands out its connections in turn, and like ConnectionPool reuses the
+  # checked-out one for a nested `with` on the same thread.
+  class RotatingPool
+    def initialize(conns)
+      @conns = conns
+      @next = 0
+      @held = nil
+    end
+
+    def with
+      return yield(@held) if @held
+
+      @held = @conns[@next % @conns.size]
+      @next += 1
+      begin
+        yield @held
+      ensure
+        @held = nil
+      end
+    end
+  end
+
+  def setup
+    @conns = [Redis.new(db: 4), Redis.new(db: 4)]
+    @writer = Redis.new(db: 4)
+    @writer.del(TEST_KEY)
+  end
+
+  def teardown
+    @writer.del(TEST_KEY)
+  end
+
+  def test_a_lock_attempt_on_a_full_key_leaves_no_connection_watching_it
+    holder = Suo::Client::Redis.new(TEST_KEY, client: @writer)
+    assert holder.lock
+    client = Suo::Client::Redis.new(TEST_KEY, client: RotatingPool.new(@conns), acquisition_timeout: 0.05)
+
+    refute client.lock
+    @writer.set(TEST_KEY, "changed")
+
+    @conns.each do |conn|
+      assert_equal ["OK"], conn.multi { |tx| tx.set("suo_test_other_key", "1") }
+    end
+  ensure
+    @writer.del("suo_test_other_key")
+  end
+end
+
+class TestAcquisitionTimeoutOptions < Minitest::Test
+  def test_acquisition_lock_is_read_as_the_acquisition_timeout
+    client = Suo::Client::Redis.new(TEST_KEY, client: Redis.new, acquisition_lock: 2.5)
+
+    assert_equal 2.5, client.options[:acquisition_timeout]
+  end
+
+  def test_acquisition_timeout_wins_over_acquisition_lock
+    client = Suo::Client::Redis.new(TEST_KEY, client: Redis.new, acquisition_lock: 2.5, acquisition_timeout: 0.3)
+
+    assert_equal 0.3, client.options[:acquisition_timeout]
+  end
+end
+
 class TestLibrary < Minitest::Test
   def test_that_it_has_a_version_number
     refute_nil ::Suo::VERSION

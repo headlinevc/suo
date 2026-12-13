@@ -18,6 +18,13 @@ module Suo
       def initialize(key, options = {})
         fail "Client required" unless options[:client]
 
+        # activejob-traffic_control 0.1.3 passes its wait_timeout as
+        # :acquisition_lock, a key suo never had. Read it as the acquisition
+        # timeout unless the caller also gave the real key.
+        if !options[:acquisition_lock].nil? && !options.key?(:acquisition_timeout)
+          options = options.merge(acquisition_timeout: options[:acquisition_lock])
+        end
+
         @options = DEFAULT_OPTIONS.merge(options)
         @retry_count = (@options[:acquisition_timeout] / @options[:acquisition_delay].to_f).ceil
         @client = @options[:client]

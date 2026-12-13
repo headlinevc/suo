@@ -1,3 +1,8 @@
+## Unreleased (headlinevc fork)
+
+- The Redis client locks through the client it is given (or its pool) instead of the global `$redis`
+- Read `acquisition_lock` as `acquisition_timeout` when only the former is given, the key activejob-traffic_control 0.1.3 passes its wait time under
+
 ## 0.4.0
 
 - Monotonic clock for locks, avoiding issues with DST (thanks @doits)

@@ -9,7 +9,7 @@ module Suo
       end
 
       def clear
-        with { |r| $redis.del(@key) }
+        with { |r| r.del(@key) }
       end
 
       private
@@ -23,12 +23,12 @@ module Suo
       end
 
       def get
-        [with { |r| $redis.get(@key) }, nil]
+        [with { |r| r.get(@key) }, nil]
       end
 
       def set(newval, _, expire: false)
         ret = with do |r|
-          $redis.multi do |rr|
+          r.multi do |rr|
             if expire
               rr.setex(@key, @options[:ttl], newval)
             else
@@ -41,9 +41,13 @@ module Suo
       end
 
       def synchronize
-        with { |r| $redis.watch(@key) { yield } }
-      ensure
-        with { |r| $redis.unwatch }
+        with do |r|
+          begin
+            r.watch(@key) { yield }
+          ensure
+            r.unwatch
+          end
+        end
       end
 
       def initial_set(val = BLANK_STR)
