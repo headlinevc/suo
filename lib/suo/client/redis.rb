@@ -41,9 +41,13 @@ module Suo
       end
 
       def synchronize
-        with { |r| r.watch(@key) { yield } }
-      ensure
-        with { |r| r.unwatch }
+        with do |r|
+          begin
+            r.watch(@key) { yield }
+          ensure
+            r.unwatch
+          end
+        end
       end
 
       def initial_set(val = BLANK_STR)
